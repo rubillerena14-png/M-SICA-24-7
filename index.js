@@ -1,35 +1,35 @@
-const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, getVoiceConnection } = require('@discordjs/voice');
-const play = require('play-dl');
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages] });
-const queue = new Map();
-client.on('ready', () => { console.log(`BOT LISTO: ${client.user.tag}`); });
-client.on('interactionCreate', async interaction => {
-  if (!interaction.isChatInputCommand()) return;
-  const guildId = interaction.guildId;
-  if (interaction.commandName === 'entra') {
-    const channel = interaction.member?.voice?.channel;
-    if (!channel) return interaction.reply({ content: 'Entra a voz!', ephemeral: true });
-    await interaction.deferReply();
-    let connection = getVoiceConnection(guildId);
-    if (!connection) {
-      connection = joinVoiceChannel({ channelId: channel.id, guildId: guildId, adapterCreator: interaction.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-      connection.on(VoiceConnectionStatus.Disconnected, async () => { try { connection.rejoin(); } catch(e) {} });
-    }
-    if (!queue.has(guildId)) {
-      const player = createAudioPlayer();
-      player.on(AudioPlayerStatus.Idle, () => {
-        const q = queue.get(guildId); if (!q) return;
-        if (q.songs.length > 0) q.songs.shift();
-        if (q.songs.length > 0) playSong(guildId, q.songs[0]);
-      });
-      queue.set(guildId, { player: player, songs: [] });
-      connection.subscribe(player);
-    }
-    return interaction.editReply(`Entre a ${channel.name} - 24/7`);
-  }
-  if (interaction.commandName === 'play') {
-    const channel = interaction.member?.voice?.channel;
-    if (!channel) return interaction.reply({ content: 'Entra a voz!', ephemeral: true });
-    await interaction.deferReply();
-    const query = interaction
+const{Client,GatewayIntentBits}=require('discord.js');
+const{joinVoiceChannel,createAudioPlayer,createAudioResource,AudioPlayerStatus,VoiceConnectionStatus,getVoiceConnection}=require('@discordjs/voice');
+const play=require('play-dl');
+const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates]});
+const q=new Map();
+client.on('ready',()=>console.log('BOT LISTO 24/7'));
+client.on('interactionCreate',async i=>{
+if(!i.isChatInputCommand())return;
+const g=i.guildId;
+if(i.commandName==='entra'){
+const ch=i.member?.voice?.channel;
+if(!ch)return i.reply({content:'Entra a voz!',ephemeral:true});
+await i.deferReply();
+let c=getVoiceConnection(g);
+if(!c){c=joinVoiceChannel({channelId:ch.id,guildId:g,adapterCreator:i.guild.voiceAdapterCreator,selfDeaf:false});c.on(VoiceConnectionStatus.Disconnected,()=>{try{c.rejoin()}catch{}});}
+if(!q.has(g)){const p=createAudioPlayer();p.on(AudioPlayerStatus.Idle,()=>{const qq=q.get(g);if(qq&&qq.s.length>0){qq.s.shift();if(qq.s.length>0)ps(g,qq.s[0])}});q.set(g,{p:p,s:[]});c.subscribe(p);}
+return i.editReply('Entre 24/7 - no me salgo');
+}
+if(i.commandName==='play'){
+const ch=i.member?.voice?.channel;
+if(!ch)return i.reply({content:'Entra a voz!',ephemeral:true});
+await i.deferReply();
+const query=i.options.getString('query');
+try{
+let song;const search=await play.search(query,{limit:1});if(!search[0])return i.editReply('No encontre');song={t:search[0].title,u:search[0].url};
+if(!q.has(g))return i.editReply('Usa /entra primero');
+const qq=q.get(g);qq.s.push(song);
+if(qq.s.length===1){ps(g,song);return i.editReply('Reproduciendo: '+song.t);}else return i.editReply('Anadida: '+song.t);
+}catch(e){return i.editReply('Error: '+e.message)}
+}
+if(i.commandName==='skip'){const qq=q.get(g);if(!qq)return i.reply({content:'Nada',ephemeral:true});qq.p.stop();return i.reply('Skip');}
+if(i.commandName==='stop'){const qq=q.get(g);if(qq){qq.s=[];qq.p.stop();}return i.reply('Stop 24/7');}
+});
+async function ps(g,s){const qq=q.get(g);if(!qq)return;try{const st=await play.stream(s.u);const r=createAudioResource(st.stream,{inputType:st.type});qq.p.play(r);console.log('Tocando '+s.t);}catch(e){console.log(e.message);qq.s.shift();if(qq.s.length>0)setTimeout(()=>ps(g,qq.s[0]),2000);}}
+client.login(process.env.TOKEN);
