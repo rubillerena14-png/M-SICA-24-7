@@ -5,9 +5,11 @@ const yts = require('yt-search');
 const client = new Client({ intents: [3276799] });
 
 const nodes = [
-  { host: 'free-lava.heavencloud.in', port: 4000, password: 'heavencloud.in', secure: false },
-  { host: 'lavalink.ryuurei.com', port: 443, password: 'youshallnotpass', secure: true },
-  { host: 'lavalink.api.timelessness.eu.org', port: 443, password: 'youshallnotpass', secure: true }
+  { host: '65.108.92.159', port: 20020, password: 'youshallnotpass', secure: false },
+  { host: 'lavalink.alfari.id', port: 443, password: 'catonlap', secure: true },
+  { host: 'lava-v4.ajieblogs.eu.org', port: 443, password: 'https://dsc.gg/ajieblogs', secure: true, retryAmount: 10 },
+  { host: 'node1.kartadharta.xyz', port: 3000, password: 'karta095', secure: false },
+  { host: 'lavalink.pericsq.ro', port: 443, password: 'pericsq.ro', secure: true }
 ];
 
 const manager = new Manager({
@@ -30,8 +32,8 @@ client.on('interactionCreate', async i => {
   if (!vc) return i.reply({ content: '¡Entra a un canal de voz!', ephemeral: true });
 
   if (i.commandName === 'join') {
-    const player = manager.create({ guild: i.guild.id, voiceChannel: vc.id, textChannel: i.channel.id, selfDeafen: false });
-    if (player.state !== 'CONNECTED') player.connect();
+    const p = manager.create({ guild: i.guild.id, voiceChannel: vc.id, textChannel: i.channel.id, selfDeafen: false });
+    if (p.state !== 'CONNECTED') p.connect();
     return i.reply(`🔒 Conectado a ${vc.name}`);
   }
 
@@ -46,14 +48,14 @@ client.on('interactionCreate', async i => {
       let search = query;
       if (!query.includes('http')) {
         const r = await yts(query);
-        search = r.videos[0]?.url || query;
+        if (!r.videos.length) return i.followUp('No encontré nada');
+        search = r.videos[0].url;
       }
 
       const res = await manager.search(search, i.user);
-      if (!res.tracks.length) return i.followUp('No encontré nada');
-
+      if (!res.tracks.length) return i.followUp('No encontré nada - prueba otro tema');
       player.queue.add(res.tracks[0]);
-      if (!player.playing && !player.paused && !player.queue.size) player.play();
+      if (!player.playing && !player.paused) player.play();
       return i.followUp(`🎶 Reproduciendo: **${res.tracks[0].title}**`);
     } catch(e) {
       console.log(e);
@@ -64,6 +66,8 @@ client.on('interactionCreate', async i => {
   if (i.commandName === 'stop') { const p = manager.players.get(i.guild.id); if (p) { p.queue.clear(); p.stop(); } return i.reply('🛑 Parado'); }
 });
 
-manager.on('nodeConnect', n => console.log(`✅ Lavalink CONECTADO: ${n.options.host}`));
+manager.on('nodeConnect', n => console.log(`✅✅ LAVALINK CONECTADO: ${n.options.host} ✅✅`));
 manager.on('nodeError', (n,e) => console.log(`Lavalink error ${n.options.host}: ${e.message}`));
+manager.on('nodeDisconnect', (n,e) => console.log(`Lavalink desconectado ${n.options.host}`));
+
 client.login(process.env.TOKEN);
