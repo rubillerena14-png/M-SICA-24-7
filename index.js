@@ -14,7 +14,7 @@ const {
   getVoiceConnection
 } = require('@discordjs/voice');
 
-const play = require('play-dl');
+const play = require('@iamtraction/play-dl');
 
 const client = new Client({
   intents: [
