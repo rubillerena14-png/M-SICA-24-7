@@ -1,0 +1,1 @@
+const { REST, Routes, SlashCommandBuilder } = require('discord.js'); const rest = new REST({ version: '10' }).setToken(process.env.TOKEN); (async () => { const c = [new SlashCommandBuilder().setName('join').setDescription('Me uno 24/7').toJSON()]; await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: c }); console.log('Comandos OK'); })();
