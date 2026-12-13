@@ -1,21 +1,41 @@
 require('http').createServer((req,res)=>res.end('ON')).listen(process.env.PORT || 8000);
 const { Client, GatewayIntentBits } = require('discord.js');
 const { joinVoiceChannel, createAudioPlayer, createAudioResource } = require('@discordjs/voice');
-const playdl = require('play-dl');
 
 const client = new Client({ intents: [3276799] });
 let connection, player;
 
-// Arregla SoundCloud client_id
-(async () => {
-  try {
-    const id = await playdl.getFreeClientID();
-    await playdl.setToken({ soundcloud: { clientId: id } });
-    console.log('✅ SoundCloud client_id listo');
-  } catch(e) { console.log('Error SC id', e.message); }
-})();
+const INVIDIOUS = [
+  'https://inv.tux.pizza',
+  'https://yewtu.be',
+  'https://inv.nadeko.net',
+  'https://invidious.privacydev.net'
+];
 
-client.on('ready', () => console.log(`✅ BOT PRENDIDO COMO ${client.user.tag} - SOUNDCLOUD 24/7 FIX`));
+async function searchAndGetAudio(query) {
+  for (const instance of INVIDIOUS) {
+    try {
+      // 1. Buscar
+      const searchRes = await fetch(`${instance}/api/v1/search?q=${encodeURIComponent(query)}&type=video`);
+      if (!searchRes.ok) continue;
+      const results = await searchRes.json();
+      if (!results.length) continue;
+      const videoId = results[0].videoId;
+      
+      // 2. Sacar audio
+      const videoRes = await fetch(`${instance}/api/v1/videos/${videoId}`);
+      if (!videoRes.ok) continue;
+      const data = await videoRes.json();
+      const audio = data.adaptiveFormats?.filter(f=>f.type?.startsWith('audio/')).sort((a,b)=>b.bitrate-a.bitrate)[0];
+      if (!audio?.url) continue;
+      
+      return { title: data.title, url: audio.url, videoUrl: `https://youtube.com/watch?v=${videoId}` };
+    } catch(e) { console.log('Invidious fail', instance, e.message); }
+  }
+  throw new Error('No se pudo con Invidious');
+}
+
+client.on('ready', () => console.log(`✅ BOT PRENDIDO COMO ${client.user.tag} - INVIDIOUS 24/7`));
 
 client.on('interactionCreate', async i => {
   if (!i.isChatInputCommand()) return;
@@ -31,27 +51,19 @@ client.on('interactionCreate', async i => {
     await i.deferReply();
     const query = i.options.getString('cancion');
     try {
-      if (!connection || connection.joinConfig.channelId !== vc.id) {
-        connection = joinVoiceChannel({ channelId: vc.id, guildId: i.guild.id, adapterCreator: i.guild.voiceAdapterCreator, selfDeaf: false });
-      }
-      let url = query;
-      if (!query.includes('http')) {
-        const results = await playdl.search(query, { limit: 1, source: { soundcloud: "tracks" } });
-        if (!results.length) return i.followUp('No encontré nada en SoundCloud');
-        url = results[0].url;
-      }
-      const stream = await playdl.stream(url);
-      const resource = createAudioResource(stream.stream, { inputType: stream.type });
+      if (!connection) connection = joinVoiceChannel({ channelId: vc.id, guildId: i.guild.id, adapterCreator: i.guild.voiceAdapterCreator, selfDeaf: false });
+      const track = await searchAndGetAudio(query);
+      const resource = createAudioResource(track.url);
       if (!player) { player = createAudioPlayer(); connection.subscribe(player); }
       player.play(resource);
-      return i.followUp(`🎶 Reproduciendo: **${query}**\n${url}`);
+      return i.followUp(`🎶 Reproduciendo: **${track.title}**\n${track.videoUrl}`);
     } catch(e) {
       console.log(e);
-      return i.followUp('Error: ' + e.message.slice(0,1200));
+      return i.followUp('Error: ' + e.message.slice(0,1000));
     }
   }
   if (i.commandName === 'skip') { if(player) player.stop(); return i.reply('⏭️ Skip'); }
-  if (i.commandName === 'stop') { if(player) player.stop(); return i.reply('🛑 Parado'); }
+  if (i.commandName === 'stop') { if(player) player.stop(); return i.reply('🛑 Stop'); }
 });
 
 client.login(process.env.TOKEN);
