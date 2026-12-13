@@ -25,10 +25,44 @@ const client = new Client({
 
 const queues = new Map();
 
+// BOT INICIADO
 client.once('clientReady', () => {
   console.log('BOT LISTO 24/7');
 });
 
+// DETECTAR PLATAFORMA
+function detectMusicSource(value) {
+  try {
+    const url = new URL(value);
+
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      return null;
+    }
+
+    const host = url.hostname.toLowerCase();
+
+    if (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be'
+    ) {
+      return 'youtube';
+    }
+
+    if (
+      host === 'soundcloud.com' ||
+      host.endsWith('.soundcloud.com')
+    ) {
+      return 'soundcloud';
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// CREAR COLA
 function createQueue(guildId, connection) {
   const player = createAudioPlayer();
 
@@ -51,6 +85,14 @@ function createQueue(guildId, connection) {
 
   player.on('error', error => {
     console.error('[ERROR AUDIO]', error.message);
+
+    if (queue.current) {
+      queue.songs.shift();
+      queue.current = false;
+    }
+
+    queue.loading = false;
+    playNext(guildId);
   });
 
   queues.set(guildId, queue);
@@ -59,6 +101,7 @@ function createQueue(guildId, connection) {
   return queue;
 }
 
+// CONECTAR A VOZ
 async function connectVoice(interaction) {
   const channel = interaction.member?.voice?.channel;
 
@@ -103,10 +146,13 @@ async function connectVoice(interaction) {
   return queue;
 }
 
+// COMANDOS
 client.on('interactionCreate', async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   try {
+
+    // ENTRAR
     if (interaction.commandName === 'entra') {
       await interaction.deferReply();
 
@@ -117,7 +163,9 @@ client.on('interactionCreate', async interaction => {
       );
     }
 
+    // REPRODUCIR
     if (interaction.commandName === 'play') {
+
       const query =
         interaction.options.data[0]?.value ||
         interaction.options.getString('cancion') ||
@@ -135,35 +183,41 @@ client.on('interactionCreate', async interaction => {
       const queue = await connectVoice(interaction);
 
       let song;
+      const platform = detectMusicSource(query);
 
-      if (/^https?:\/\//i.test(query)) {
+      // SI ES UN ENLACE
+      if (platform) {
         song = {
-          title: query.includes('soundcloud.com')
-            ? 'Enlace de SoundCloud'
-            : 'Enlace de música',
-          url: query
+          title: 'Enlace de ' + platform,
+          url: query,
+          source: platform
         };
+      }
 
-        if (query.includes('youtube.com') ||
-            query.includes('youtu.be')) {
-          const info = await play.video_info(query);
-          song.title =
-            info.video_details.title || song.title;
-        }
-      } else {
+      // SI ES UNA BÚSQUEDA POR NOMBRE
+      else {
         const results = await play.search(query, {
-          limit: 1
+          limit: 5,
+          source: {
+            youtube: 'video',
+            soundcloud: 'tracks'
+          }
         });
 
-        if (!results.length) {
+        const result = results.find(item =>
+          item.url && detectMusicSource(item.url)
+        );
+
+        if (!result) {
           return interaction.editReply(
-            'No encontré esa canción.'
+            'No encontré canciones en YouTube ni SoundCloud.'
           );
         }
 
         song = {
-          title: results[0].title,
-          url: results[0].url
+          title: result.title || query,
+          url: result.url,
+          source: detectMusicSource(result.url)
         };
       }
 
@@ -176,8 +230,14 @@ client.on('interactionCreate', async interaction => {
       ) {
         await playNext(interaction.guildId);
 
+        if (queue.current) {
+          return interaction.editReply(
+            'Reproduciendo: ' + song.title
+          );
+        }
+
         return interaction.editReply(
-          'Reproduciendo: ' + song.title
+          'No pude iniciar el audio. Revisa los registros de Railway.'
         );
       }
 
@@ -186,6 +246,7 @@ client.on('interactionCreate', async interaction => {
       );
     }
 
+    // SALTAR CANCIÓN
     if (interaction.commandName === 'skip') {
       const queue = queues.get(interaction.guildId);
 
@@ -195,16 +256,23 @@ client.on('interactionCreate', async interaction => {
         );
       }
 
-      queue.player.stop(true);
+      if (queue.current) {
+        queue.player.stop(true);
+      } else if (!queue.loading) {
+        queue.songs.shift();
+        playNext(interaction.guildId);
+      }
 
       return interaction.reply('Saltando canción.');
     }
 
+    // DETENER
     if (interaction.commandName === 'stop') {
       const queue = queues.get(interaction.guildId);
 
       if (queue) {
         queue.songs.length = 0;
+        queue.current = false;
         queue.player.stop(true);
       }
 
@@ -230,6 +298,7 @@ client.on('interactionCreate', async interaction => {
   }
 });
 
+// REPRODUCIR SIGUIENTE CANCIÓN
 async function playNext(guildId) {
   const queue = queues.get(guildId);
 
@@ -246,21 +315,47 @@ async function playNext(guildId) {
   const song = queue.songs[0];
 
   try {
-    console.log('[AUDIO] Cargando:', song.title);
+    console.log(
+      '[AUDIO] Cargando:',
+      song.title,
+      '| Fuente:',
+      song.source
+    );
 
-    const stream = await play.stream(song.url);
+    const platform = detectMusicSource(song.url);
+
+    if (!platform) {
+      throw new Error('El enlace de música no es válido.');
+    }
+
+    const result = await play.stream(song.url);
+
+    if (!result || !result.stream) {
+      throw new Error('No se pudo obtener el audio.');
+    }
+
+    // COMPROBAR QUE SIGUE EN LA COLA
+    if (queue.songs[0] !== song) {
+      queue.loading = false;
+      return playNext(guildId);
+    }
 
     const resource = createAudioResource(
-      stream.stream,
+      result.stream,
       {
-        inputType: stream.type
+        inputType: result.type
       }
     );
 
     queue.current = true;
+    queue.loading = false;
+
     queue.player.play(resource);
 
-    console.log('[AUDIO] Reproduciendo:', song.title);
+    console.log(
+      '[AUDIO] REPRODUCIENDO:',
+      song.title
+    );
 
   } catch (error) {
     console.error(
@@ -269,16 +364,18 @@ async function playNext(guildId) {
       error.message
     );
 
-    queue.songs.shift();
+    if (queue.songs[0] === song) {
+      queue.songs.shift();
+    }
+
     queue.current = false;
     queue.loading = false;
 
     return playNext(guildId);
   }
-
-  queue.loading = false;
 }
 
+// ERRORES GENERALES
 process.on('unhandledRejection', error => {
   console.error('[UNHANDLED]', error);
 });
@@ -287,8 +384,12 @@ process.on('uncaughtException', error => {
   console.error('[EXCEPTION]', error);
 });
 
+// TOKEN
 if (!process.env.TOKEN) {
-  throw new Error('Falta la variable TOKEN en Railway.');
+  throw new Error(
+    'Falta la variable TOKEN en Railway.'
+  );
 }
 
+// INICIAR BOT
 client.login(process.env.TOKEN);
