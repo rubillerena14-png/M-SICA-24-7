@@ -3,11 +3,8 @@ const{joinVoiceChannel,createAudioPlayer,createAudioResource,AudioPlayerStatus,V
 const play=require('play-dl');
 const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates]});
 const q=new Map();
-
-// EVITA QUE CRASHEE POR CUALQUIER ERROR
-process.on('unhandledRejection', e=>console.log('Error evitado:',e.message));
-process.on('uncaughtException', e=>console.log('Error evitado:',e.message));
-
+process.on('unhandledRejection',e=>console.log('Error:',e.message));
+process.on('uncaughtException',e=>console.log('Error:',e.message));
 client.on('ready',()=>console.log('BOT LISTO 24/7'));
 client.on('interactionCreate',async i=>{
 if(!i.isChatInputCommand())return;
@@ -26,7 +23,8 @@ if(i.commandName==='play'){
 const ch=i.member?.voice?.channel;
 if(!ch)return i.reply({content:'Entra a voz!',ephemeral:true}).catch(()=>{});
 await i.deferReply().catch(()=>{});
-const query=i.options.getString('query');
+let query=i.options.getString('query')||i.options.getString('cancion')||i.options.getString('song');
+if(!query||query.trim()===''){return i.editReply('Escribe el nombre! Ejemplo: /play feid').catch(()=>{});}
 try{
 let song;const search=await play.search(query,{limit:1});if(!search[0])return i.editReply('No encontre').catch(()=>{});song={t:search[0].title,u:search[0].url};
 if(!q.has(g))return i.editReply('Usa /entra primero').catch(()=>{});
@@ -36,7 +34,7 @@ if(qq.s.length===1){ps(g,song);return i.editReply('Reproduciendo: '+song.t).catc
 }
 if(i.commandName==='skip'){const qq=q.get(g);if(!qq)return i.reply({content:'Nada',ephemeral:true}).catch(()=>{});qq.p.stop();return i.reply('Skip').catch(()=>{});}
 if(i.commandName==='stop'){const qq=q.get(g);if(qq){qq.s=[];qq.p.stop();}return i.reply('Stop 24/7').catch(()=>{});}
-}catch(e){console.log('Error interaction evitado:',e.message);}
+}catch(e){console.log('Error:',e.message);}
 });
 async function ps(g,s){const qq=q.get(g);if(!qq)return;try{const st=await play.stream(s.u);const r=createAudioResource(st.stream,{inputType:st.type});qq.p.play(r);console.log('Tocando '+s.t);}catch(e){console.log(e.message);qq.s.shift();if(qq.s.length>0)setTimeout(()=>ps(g,qq.s[0]),2000);}}
 client.login(process.env.TOKEN);
