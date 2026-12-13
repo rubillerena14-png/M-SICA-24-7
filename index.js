@@ -67,8 +67,16 @@ client.on('clientReady', async ()=>{
 client.on('interactionCreate', async i=>{
   if(!i.isChatInputCommand()) return;
   if(i.commandName==='join'){
-    const vc = i.member?.voice?.channel; if(!vc) return i.reply({content:'Entra a voz primero!', ephemeral:true});
-    await join(vc, i.guild); return i.reply('🔊 Conectado, si no me escuchas dale click derecho a mi nombre > Volumen al 100% y quita el mute');
+    const vc = i.member?.voice?.channel; 
+    if(!vc) return i.reply({content:'Entra a voz primero!', ephemeral:true}).catch(()=>{});
+    await i.deferReply().catch(()=>{});
+    try{
+      await join(vc, i.guild);
+      await i.followUp('🔊 Conectado a '+vc.name+' - Ahora usa /play').catch(()=>{});
+    }catch(e){
+      await i.followUp('Error entrando: '+e.message).catch(()=>{});
+    }
+    return;
   }
   if(i.commandName==='play'){
     await i.deferReply();
