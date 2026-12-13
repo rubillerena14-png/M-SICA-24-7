@@ -1,85 +1,83 @@
 require('http').createServer((req,res)=>res.end('MUSICA 24/7 ON')).listen(process.env.PORT || 10000);
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource } = require('@discordjs/voice');
+const { Manager } = require('erela.js');
 const yts = require('yt-search');
 
 const client = new Client({ intents: [3276799] });
-let connection, player, currentChannel;
 
-async function getAudioUrl(videoId) {
-  const pipedApis = [
-    `https://pipedapi.kavin.rocks/streams/${videoId}`,
-    `https://api.piped.private.coffee/streams/${videoId}`,
-    `https://pipedapi.adminforge.de/streams/${videoId}`
-  ];
-  for (const api of pipedApis) {
-    try {
-      const res = await fetch(api);
-      if (!res.ok) continue;
-      const data = await res.json();
-      const audio = data.audioStreams?.sort((a,b)=>b.bitrate-a.bitrate)[0];
-      if (audio?.url) return audio.url;
-    } catch(e) {}
+const nodes = [
+  { host: 'lavalink.jirayu.net', port: 13592, password: 'youshallnotpass', secure: false },
+  { host: 'lavalink.oops.wtf', port: 2000, password: 'www.oops.wtf', secure: false },
+  { host: 'lava-v4.ajieblogs.eu.org', port: 443, password: 'https://dsc.gg/ajieblogs', secure: true }
+];
+
+const manager = new Manager({
+  nodes,
+  send: (id, payload) => {
+    const guild = client.guilds.cache.get(id);
+    if (guild) guild.shard.send(payload);
   }
-  throw new Error('No se pudo obtener audio de Piped');
-}
+});
 
+client.on('raw', d => manager.updateVoiceState(d));
 client.on('ready', () => {
-  console.log(`✅ BOT PRENDIDO COMO ${client.user.tag} - MODO 24/7 BYPASS`);
+  console.log(`✅ BOT PRENDIDO COMO ${client.user.tag} - LAVALINK 24/7`);
+  manager.init(client.user.id);
 });
 
 client.on('interactionCreate', async i => {
   if (!i.isChatInputCommand()) return;
-  const voiceChannel = i.member?.voice?.channel;
-  if (!voiceChannel) return i.reply({ content: '¡Entra a un canal de voz!', ephemeral: true });
+  const vc = i.member?.voice?.channel;
+  if (!vc) return i.reply({ content: '¡Entra a un canal de voz!', ephemeral: true });
 
   if (i.commandName === 'join') {
-    connection = joinVoiceChannel({ channelId: voiceChannel.id, guildId: i.guild.id, adapterCreator: i.guild.voiceAdapterCreator, selfDeaf: false });
-    currentChannel = voiceChannel;
-    return i.reply(`🔒 Conectado a ${voiceChannel.name} - 24/7`);
+    const player = manager.create({ guild: i.guild.id, voiceChannel: vc.id, textChannel: i.channel.id, selfDeafen: false });
+    if (player.state !== 'CONNECTED') player.connect();
+    return i.reply(`🔒 Conectado a ${vc.name} - 24/7`);
   }
 
   if (i.commandName === 'play') {
     await i.deferReply();
     const query = i.options.getString('cancion');
     try {
-      if (!connection || currentChannel?.id !== voiceChannel.id) {
-        connection = joinVoiceChannel({ channelId: voiceChannel.id, guildId: i.guild.id, adapterCreator: i.guild.voiceAdapterCreator, selfDeaf: false });
-        currentChannel = voiceChannel;
-      }
-      let videoId, videoUrl;
-      if (query.includes('youtube.com') || query.includes('youtu.be')) {
-        const url = new URL(query);
-        videoId = url.searchParams.get('v') || query.split('/').pop();
-        videoUrl = query;
-      } else {
-        const r = await yts(query);
-        if (!r.videos.length) return i.followUp('No encontré nada');
-        videoId = r.videos[0].videoId;
-        videoUrl = r.videos[0].url;
-      }
-      console.log('Buscando audio para', videoId);
-      const audioUrl = await getAudioUrl(videoId);
-      const resource = createAudioResource(audioUrl);
+      let player = manager.players.get(i.guild.id);
       if (!player) {
-        player = createAudioPlayer();
-        connection.subscribe(player);
+        player = manager.create({ guild: i.guild.id, voiceChannel: vc.id, textChannel: i.channel.id, selfDeafen: false });
       }
-      player.play(resource);
-      return i.followUp(`🎶 Reproduciendo: **${query}**\n${videoUrl}`);
+      if (player.state !== 'CONNECTED') player.connect();
+
+      let search = query;
+      if (!query.includes('http')) {
+        const r = await yts(query);
+        search = r.videos[0]?.url || query;
+      }
+
+      const res = await manager.search(search, i.user);
+      if (!res.tracks.length) return i.followUp('No encontré nada');
+
+      player.queue.add(res.tracks[0]);
+      if (!player.playing && !player.paused && !player.queue.size) player.play();
+      
+      return i.followUp(`🎶 Reproduciendo: **${res.tracks[0].title}**`);
     } catch(e) {
       console.log(e);
-      return i.followUp('Error bypass: ' + e.message.slice(0,1500));
+      return i.followUp('Error Lavalink: ' + e.message.slice(0,1500));
     }
   }
+
   if (i.commandName === 'skip') {
-    if (player) player.stop();
+    const p = manager.players.get(i.guild.id);
+    if (p) p.stop();
     return i.reply('⏭️ Skip!');
   }
   if (i.commandName === 'stop') {
-    if (player) player.stop();
+    const p = manager.players.get(i.guild.id);
+    if (p) { p.queue.clear(); p.stop(); }
     return i.reply('🛑 Parado (sigo conectado 24/7)');
   }
 });
+
+manager.on('nodeConnect', n => console.log(`Lavalink conectado: ${n.options.host}`));
+manager.on('nodeError', (n,e) => console.log(`Lavalink error ${n.options.host}: ${e.message}`));
 
 client.login(process.env.TOKEN);
