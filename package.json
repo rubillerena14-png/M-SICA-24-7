@@ -5,8 +5,7 @@
   "dependencies": {
     "discord.js": "^14.16.3",
     "@discordjs/voice": "^0.16.1",
-    "play-dl": "^1.9.6",
-    "yt-search": "^2.12.1",
-    "libsodium-wrappers": "^0.7.15"
+    "libsodium-wrappers": "^0.7.15",
+    "dotenv": "^16.4.5"
   }
 }
