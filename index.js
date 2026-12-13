@@ -47,7 +47,7 @@ client.on('ready', ()=> console.log('✅ BOT LISTO'));
 
 client.on('interactionCreate', async i=>{
   if(!i.isChatInputCommand()) return;
-  if(i.commandName==='join'){
+  if(i.commandName==='entra' || i.commandName==='join'){
     const vc = i.member?.voice?.channel; if(!vc) return i.reply({content:'Entra a voz!', ephemeral:true});
     join(vc, i.guild); return i.reply('🔊 Entrando a '+vc.name);
   }
