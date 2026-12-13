@@ -1,73 +1,89 @@
-require('http').createServer((req,res)=>res.end('ON')).listen(process.env.PORT||8000);
-const ffmpeg = require('ffmpeg-static');
-if(ffmpeg) process.env.FFMPEG_PATH = ffmpeg;
-const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, getVoiceConnection } = require('@discordjs/voice');
-const client = new Client({ intents: [3276799] });
-let connection, player, queue = [], isPlaying = false;
+const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, getVoiceConnection } = require('@discordjs/voice');
+const play = require('play-dl');
 
-function getPlayer(){
-  if(!player){
-    player = createAudioPlayer();
-    player.on(AudioPlayerStatus.Idle, ()=>{ queue.shift(); if(queue.length>0) play(); else isPlaying=false; });
-  }
-  return player;
-}
-function join(channel, guild){
-  connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-  connection.subscribe(getPlayer());
-  console.log('Conectado a '+channel.name);
-}
-
-async function play(){
-  if(queue.length===0){ isPlaying=false; return; }
-  isPlaying=true;
-  try{
-    // Si es prueba, usa ffmpeg tono
-    let resource;
-    if(queue[0].url === 'test'){
-      resource = createAudioResource(`-re -f lavfi -i "sine=frequency=440:duration=5"`, { inputArgs: ['-re'] });
-    } else {
-      resource = createAudioResource(queue[0].url, { inlineVolume:true });
-      resource.volume.setVolume(1);
-    }
-    getPlayer().play(resource);
-    console.log('SONANDO: '+queue[0].title);
-  }catch(e){ console.log('Error play '+e.message); }
-}
-
-async function search(q){
-  const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&limit=1`);
-  const d = await r.json();
-  return { title: `${d.results[0].trackName} - ${d.results[0].artistName}`, url: d.results[0].previewUrl };
-}
-
-client.on('clientReady', ()=> console.log('✅ BOT LISTO'));
-client.on('ready', ()=> console.log('✅ BOT LISTO'));
-
-client.on('interactionCreate', async i=>{
-  if(!i.isChatInputCommand()) return;
-  if(i.commandName==='entra' || i.commandName==='join'){
-    const vc = i.member?.voice?.channel; if(!vc) return i.reply({content:'Entra a voz!', ephemeral:true});
-    join(vc, i.guild); return i.reply('🔊 Entrando a '+vc.name);
-  }
-  if(i.commandName==='play'){
-    await i.deferReply();
-    if(i.options.getString('cancion') === 'test'){
-      queue.push({title:'TONO DE PRUEBA 5s', url:'test'});
-      if(!getVoiceConnection(i.guild.id)){ const vc = i.member?.voice?.channel; if(vc) join(vc, i.guild); }
-      setTimeout(()=> play(), 1000);
-      return i.followUp('🔊 Tono de prueba 440Hz por 5s - Si escuchas esto, la voz SÍ funciona');
-    }
-    const t = await search(i.options.getString('cancion'));
-    queue.push(t);
-    if(!getVoiceConnection(i.guild.id)){ const vc = i.member?.voice?.channel; if(vc) join(vc, i.guild); }
-    setTimeout(()=> play(), 2000);
-    await i.followUp('▶️ '+t.title);
-  }
-  if(i.commandName==='skip'){ getPlayer().stop(); i.reply('⏭️').catch(()=>{}); }
-  if(i.commandName==='stop'){ queue=[]; getPlayer().stop(); i.reply('🛑').catch(()=>{}); }
-  if(i.commandName==='queue'){ i.reply(queue.length? queue.map((t,k)=> `${k===0?'▶️':'#'+k} ${t.title}`).join('\n') : 'Vacia').catch(()=>{}); }
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages]
 });
 
-client.login(process.env.TOKEN);
+const queue = new Map();
+const connections = new Map();
+
+client.on('ready', () => {
+  console.log(`✅ BOT LISTO: ${client.user.tag} - 24/7 ACTIVADO`);
+});
+
+client.on('interactionCreate', async interaction => {
+  if (!interaction.isChatInputCommand()) return;
+  const guildId = interaction.guildId;
+
+  // COMANDO ENTRA - 24/7
+  if (interaction.commandName === 'entra') {
+    const channel = interaction.member.voice.channel;
+    if (!channel) return interaction.reply({ content: '❌ Entra a un canal de voz primero!', ephemeral: true });
+    
+    await interaction.deferReply();
+    
+    let connection = getVoiceConnection(guildId);
+    if (!connection) {
+      connection = joinVoiceChannel({
+        channelId: channel.id,
+        guildId: guildId,
+        adapterCreator: interaction.guild.voiceAdapterCreator,
+        selfDeaf: false
+      });
+
+      connection.on(VoiceConnectionStatus.Disconnected, async () => {
+        try {
+          connection.rejoin();
+        } catch(e) {
+          console.log('Rejoin falló', e);
+        }
+      });
+
+      connections.set(guildId, connection);
+    }
+
+    if (!queue.has(guildId)) {
+      queue.set(guildId, { player: createAudioPlayer(), songs: [] });
+      const q = queue.get(guildId);
+      
+      q.player.on(AudioPlayerStatus.Idle, () => {
+        if (q.songs.length > 0) {
+          q.songs.shift();
+          if (q.songs.length > 0) playSong(guildId, q.songs[0]);
+          // NO SE DESCONECTA, SE QUEDA 24/7
+        }
+      });
+      
+      q.player.on('error', e => console.log('Player error', e));
+      connection.subscribe(q.player);
+    }
+
+    interaction.editReply(`✅ Entré a **${channel.name}** - Modo 24/7 activo, no me saldré nunca!`);
+  }
+
+  // COMANDO PLAY
+  if (interaction.commandName === 'play') {
+    const channel = interaction.member.voice.channel;
+    if (!channel) return interaction.reply({ content: '❌ Entra a un canal de voz!', ephemeral: true });
+    
+    await interaction.deferReply();
+    const query = interaction.options.getString('query');
+    
+    try {
+      const search = await play.search(query, { limit: 1 });
+      if (!search[0]) return interaction.editReply('❌ No encontré la canción');
+      
+      const song = { title: search[0].title, url: search[0].url, requestedBy: interaction.user.username };
+      
+      if (!queue.has(guildId)) {
+        // Si no hay queue, crea con entra
+        await interaction.editReply('Usa primero `/entra` y luego `/play` de nuevo');
+        return;
+      }
+
+      const q = queue.get(guildId);
+      q.songs.push(song);
+
+      if (q.songs.length
