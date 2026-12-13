@@ -1,21 +1,18 @@
-const { REST, Routes } = require('discord.js');
-const CLIENT_ID = '1581594808391303221';
-const GUILD_ID = '1579870418083250399';
+const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 const TOKEN = process.env.TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID;
+const GUILD_ID = '1579870418083250399';
 
 const commands = [
-  { name: 'join', description: 'Conectar bot 24/7' },
-  { name: 'play', description: 'Reproducir musica', options: [{ name: 'cancion', description: 'que cancion', type: 3, required: true }] },
-  { name: 'skip', description: 'Skipear' },
-  { name: 'stop', description: 'Parar y borrar cola' },
-  { name: 'queue', description: 'Ver cola de canciones' },
-];
+  new SlashCommandBuilder().setName('play').setDescription('Reproduce musica').addStringOption(o=>o.setName('cancion').setDescription('cancion').setRequired(true)),
+  new SlashCommandBuilder().setName('entra').setDescription('Entra a tu voz 24/7'),
+  new SlashCommandBuilder().setName('skip').setDescription('Saltar'),
+  new SlashCommandBuilder().setName('stop').setDescription('Parar'),
+  new SlashCommandBuilder().setName('queue').setDescription('Ver cola'),
+].map(c=>c.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(TOKEN);
-(async () => {
-  try {
-    console.log('Registrando...');
-    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
-    console.log('✅ Comandos creados: /join /play /skip /stop /queue');
-  } catch(e){ console.log(e); }
+(async()=>{
+  await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
+  console.log('✅ Comandos actualizados: play, entra, skip, stop, queue');
 })();
