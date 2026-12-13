@@ -2,7 +2,7 @@ require('http').createServer((req,res)=>res.end('ON')).listen(process.env.PORT||
 const ffmpeg = require('ffmpeg-static');
 if(ffmpeg) process.env.FFMPEG_PATH = ffmpeg;
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, entersState, getVoiceConnection } = require('@discordjs/voice');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, getVoiceConnection } = require('@discordjs/voice');
 const client = new Client({ intents: [3276799] });
 let connection, player, queue = [], isPlaying = false;
 
@@ -12,57 +12,61 @@ async function search(q){
   return { title: `${d.results[0].trackName} - ${d.results[0].artistName}`, url: d.results[0].previewUrl };
 }
 
-async function join(channel, guild){
-  if(connection) try{ connection.destroy(); }catch{}
-  connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-  await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+function getPlayer(){
   if(!player){
     player = createAudioPlayer();
-    player.on(AudioPlayerStatus.Playing, ()=> console.log('▶️ SONANDO'));
     player.on(AudioPlayerStatus.Idle, ()=>{ queue.shift(); if(queue.length>0) play(); else isPlaying=false; });
-    player.on('error', e=> console.log('Player error '+e.message));
+    player.on('error', e=> console.log(e.message));
   }
-  connection.subscribe(player);
-  console.log('🔊 VOZ CONECTADA');
+  return player;
+}
+
+function join(channel, guild){
+  connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
+  connection.subscribe(getPlayer());
+  console.log('Intentando conectar a '+channel.name);
+  return connection;
 }
 
 async function play(){
   if(queue.length===0){ isPlaying=false; return; }
   isPlaying=true;
-  const res = createAudioResource(queue[0].url, { inlineVolume:true });
-  res.volume.setVolume(1);
-  player.play(res);
-  console.log('SONANDO: '+queue[0].title);
+  try{
+    const res = createAudioResource(queue[0].url, { inlineVolume:true });
+    res.volume.setVolume(1);
+    getPlayer().play(res);
+    console.log('SONANDO: '+queue[0].title);
+  }catch(e){ console.log(e.message); queue.shift(); play(); }
 }
 
-client.on('clientReady', ()=> console.log('✅ BOT LISTO - usa /join en PELIS'));
-client.on('ready', ()=> console.log('✅ BOT LISTO - usa /join en PELIS'));
+client.on('clientReady', ()=> console.log('✅ BOT LISTO - usa /join'));
+client.on('ready', ()=> console.log('✅ BOT LISTO - usa /join'));
 
 client.on('interactionCreate', async i=>{
   if(!i.isChatInputCommand()) return;
-  if(i.commandName==='join'){
-    const vc = i.member?.voice?.channel;
-    if(!vc) return i.reply({content:'Entra a un canal de voz primero!', ephemeral:true});
-    await i.deferReply();
-    try{ await join(vc, i.guild); await i.followUp('🔊 Conectado a '+vc.name+' - ahora /play feid'); }
-    catch(e){ await i.followUp('Error: '+e.message); }
-    return;
-  }
-  if(i.commandName==='play'){
-    await i.deferReply();
-    try{
+  try{
+    if(i.commandName==='join'){
+      const vc = i.member?.voice?.channel;
+      if(!vc) return i.reply({content:'Entra a voz!', ephemeral:true});
+      join(vc, i.guild);
+      return i.reply('🔊 Entrando a '+vc.name+'... ahora usa /play feid en 3 segundos');
+    }
+    if(i.commandName==='play'){
+      await i.deferReply();
       const t = await search(i.options.getString('cancion'));
       queue.push(t);
       if(!getVoiceConnection(i.guild.id)){
-        const vc = i.member?.voice?.channel; if(vc) await join(vc, i.guild);
+        const vc = i.member?.voice?.channel;
+        if(vc) join(vc, i.guild);
       }
-      if(!isPlaying){ play(); await i.followUp('▶️ '+t.title); }
+      // Esperar 2 seg para que conecte antes de sonar
+      if(!isPlaying){ setTimeout(()=> play(), 2000); await i.followUp('▶️ Preparando: '+t.title+' - Sonará en 2s'); }
       else await i.followUp('✅ En cola: '+t.title);
-    }catch(e){ await i.followUp('Error: '+e.message); }
-  }
-  if(i.commandName==='skip'){ player?.stop(); i.reply('⏭️ Skip').catch(()=>{}); }
-  if(i.commandName==='stop'){ queue=[]; player?.stop(); i.reply('🛑 Parado').catch(()=>{}); }
-  if(i.commandName==='queue'){ i.reply(queue.length? queue.map((t,k)=> `${k===0?'▶️':'#'+k} ${t.title}`).join('\n') : 'Vacía').catch(()=>{}); }
+    }
+    if(i.commandName==='skip'){ getPlayer().stop(); i.reply('⏭️').catch(()=>{}); }
+    if(i.commandName==='stop'){ queue=[]; getPlayer().stop(); i.reply('🛑').catch(()=>{}); }
+    if(i.commandName==='queue'){ i.reply(queue.length? queue.map((t,k)=> `${k===0?'▶️':'#'+k} ${t.title}`).join('\n') : 'Vacía').catch(()=>{}); }
+  }catch(e){ console.log('Interaction error '+e.message); if(!i.replied) i.reply('Error: '+e.message).catch(()=>{}); }
 });
 
 client.login(process.env.TOKEN);
